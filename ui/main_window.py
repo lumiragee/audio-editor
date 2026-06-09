@@ -316,12 +316,18 @@ class MainWindow(_MainWindowBase):
         try:
             self._current_audio = self._controller.open_file(path)
         except Exception as error:
+            # Файл с правильным расширением, но нечитаемый/повреждённый.
+            # Сбрасываем состояние, показываем понятную причину и убираем
+            # файл из списка. Приложение продолжает работу.
             self._reset_current_file()
+            file_name = os.path.basename(path)
+            reason = self._short_reason(error)
             messagebox.showerror(
                 "Ошибка чтения",
-                f"Не удалось открыть файл:\n{path}\n\n{error}",
+                f'Не удалось прочитать файл "{file_name}": {reason}',
             )
-            self._set_status("Ошибка чтения файла")
+            self._file_list.remove_path(path)
+            self._set_status("Файл не прочитан и удалён из списка")
             return
 
         self._suggested_basename = os.path.basename(path)
@@ -488,15 +494,19 @@ class MainWindow(_MainWindowBase):
             return
 
         target_format = params["target_format"]
+        # Битрейт для сжатых форматов (кбит/с); для wav операция его
+        # проигнорирует. .get с дефолтом — на случай старого формата dict.
+        bitrate = params.get("bitrate", 192)
 
         # ConvertOperation требует output_path в конструкторе, но на
         # этом этапе мы файл не пишем — сохраняем через общую кнопку.
         # Передаём заглушку: реальный путь определится при сохранении.
-        # Сам apply() путь не использует, только target_format.
+        # Сам apply() путь не использует, только target_format и bitrate.
         placeholder_path = "<deferred>"
         operation = ConvertOperation(
             target_format=target_format,
             output_path=placeholder_path,
+            bitrate=bitrate,
         )
 
         # Синхронизируем правки метаданных из UI перед конвертацией —
@@ -660,3 +670,25 @@ class MainWindow(_MainWindowBase):
     def _set_status(self, message: str) -> None:
         """Установить текст в строке статуса."""
         self._status_label.configure(text=message)
+
+    @staticmethod
+    def _short_reason(error: Exception) -> str:
+        """
+        Сформировать краткую причину ошибки для показа пользователю.
+
+        Берёт первую строку текста исключения и при необходимости
+        укорачивает её. Если у исключения пустое сообщение —
+        возвращает имя его класса. Это бережёт messagebox от
+        многострочных «простыней» (например, вывода FFmpeg).
+
+        :param error: пойманное исключение
+        :return: одна короткая строка с причиной
+        """
+        text = str(error).strip()
+        if not text:
+            return type(error).__name__
+        first_line = text.splitlines()[0]
+        max_len = 200
+        if len(first_line) > max_len:
+            first_line = first_line[:max_len - 1] + "…"
+        return first_line

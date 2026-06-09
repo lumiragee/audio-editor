@@ -48,6 +48,10 @@ class OggFile(AudioFile):
         """
         Записать OGG Vorbis-файл.
 
+        Битрейт берётся из атрибута self.bitrate (его выставляет
+        ConvertOperation в формате pydub, например "256k"); если атрибут
+        не задан — используем 192k по умолчанию.
+
         :param output_path: путь для сохранения
         """
         # Сохраняем звук через pydub
@@ -57,17 +61,30 @@ class OggFile(AudioFile):
             frame_rate=self.sample_rate,
             channels=self.channels,
         )
-        audio.export(output_path, format="ogg", codec="libvorbis")
+        audio.export(
+            output_path,
+            format="ogg",
+            codec="libvorbis",
+            bitrate=getattr(self, "bitrate", "192k"),
+        )
 
         # Записываем метаданные через mutagen
         self._write_metadata(output_path)
 
     def _write_metadata(self, output_path: str) -> None:
         """
-        Записать Vorbis Comments в OGG-файл через mutagen.
+        Записать Vorbis Comments и обложку в OGG-файл через mutagen.
+
+        Текстовые поля сохраняются как Vorbis Comments. Обложка
+        записывается в стандартное поле METADATA_BLOCK_PICTURE: это
+        base64 от структуры FLAC Picture block — формат, который читают
+        Kid3, foobar2000, VLC, MusicBee и другие плееры.
 
         :param output_path: путь к уже сохранённому OGG-файлу
         """
+        import base64
+
+        from mutagen.flac import Picture
         from mutagen.oggvorbis import OggVorbis
 
         ogg = OggVorbis(output_path)
@@ -92,7 +109,19 @@ class OggFile(AudioFile):
         if self.metadata.comment:
             ogg["COMMENT"] = self.metadata.comment
 
-        # Обложка в OGG — отдельная сложная тема (METADATA_BLOCK_PICTURE
-        # в Base64). Здесь пропускаем; при необходимости можно добавить.
+        # Обложка записывается как METADATA_BLOCK_PICTURE. Пропускаем
+        # без ошибки, если обложки нет или у неё пустые данные.
+        cover_art = self.metadata.cover_art
+        if cover_art is not None and cover_art.data:
+            picture = Picture()
+            picture.type = 3                                  # 3 = передняя обложка
+            picture.mime = cover_art.mime_type or "image/jpeg"
+            picture.desc = cover_art.description or ""
+            picture.data = cover_art.data
+
+            # Picture.write() возвращает бинарный FLAC Picture block;
+            # для Vorbis Comments его кодируют в base64 (ASCII).
+            encoded = base64.b64encode(picture.write()).decode("ascii")
+            ogg["METADATA_BLOCK_PICTURE"] = [encoded]
 
         ogg.save()

@@ -27,6 +27,13 @@ FORMAT_OGG = "ogg"
 
 SUPPORTED_FORMATS = (FORMAT_WAV, FORMAT_MP3, FORMAT_OGG)
 
+# Сжатые форматы, к которым применим выбор битрейта.
+# WAV — несжатый формат, битрейт к нему неприменим.
+COMPRESSED_FORMATS = (FORMAT_MP3, FORMAT_OGG)
+
+# Битрейт по умолчанию для сжатых форматов, кбит/с
+DEFAULT_BITRATE_KBPS = 192
+
 
 class ConvertOperation(AudioOperation):
     """
@@ -38,17 +45,26 @@ class ConvertOperation(AudioOperation):
     результат — разные сущности.
 
     Пример использования:
-        # Конвертация WAV в MP3
-        op = ConvertOperation(target_format="mp3", output_path="result.mp3")
+        # Конвертация WAV в MP3 с битрейтом 256 кбит/с
+        op = ConvertOperation(
+            target_format="mp3", output_path="result.mp3", bitrate=256,
+        )
         result = op.apply(wav_file)
         result.write("result.mp3")
     """
 
-    def __init__(self, target_format: str, output_path: str):
+    def __init__(
+        self,
+        target_format: str,
+        output_path: str,
+        bitrate: int = DEFAULT_BITRATE_KBPS,
+    ):
         """
         :param target_format: формат назначения — "wav", "mp3" или "ogg"
         :param output_path: путь к результирующему файлу
-        :raises ValueError: если формат не поддерживается
+        :param bitrate: битрейт для сжатых форматов (mp3, ogg) в кбит/с;
+                        для wav игнорируется. По умолчанию 192 кбит/с.
+        :raises ValueError: если формат не поддерживается или битрейт некорректен
         """
         target_format = target_format.lower()
         if target_format not in SUPPORTED_FORMATS:
@@ -56,9 +72,15 @@ class ConvertOperation(AudioOperation):
                 f"Формат '{target_format}' не поддерживается. "
                 f"Доступны: {', '.join(SUPPORTED_FORMATS)}"
             )
+        if not isinstance(bitrate, int) or bitrate <= 0:
+            raise ValueError(
+                f"Битрейт должен быть положительным целым числом кбит/с, "
+                f"получено {bitrate!r}"
+            )
 
         self.target_format = target_format
         self.output_path = output_path
+        self.bitrate = bitrate
 
     def apply(self, source: AudioFile) -> AudioFile:
         """
@@ -100,6 +122,14 @@ class ConvertOperation(AudioOperation):
         # при вызове target.write() — там каждый класс знает, как
         # сохранить поля в свою систему (ID3v2, Vorbis Comments, RIFF INFO).
         target.metadata = source.metadata
+
+        # Шаг 4: для сжатых форматов прокидываем выбранный битрейт в целевой
+        # объект. Его прочитает метод write() при экспорте через pydub
+        # (audio.export(..., bitrate=...)). Битрейт храним в pydub-формате
+        # строки вида "192k". Для WAV (несжатый формат) битрейт неприменим
+        # и атрибут не выставляется.
+        if self.target_format in COMPRESSED_FORMATS:
+            target.bitrate = f"{self.bitrate}k"
 
         return target
 

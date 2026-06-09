@@ -13,7 +13,7 @@
 """
 import os
 import tkinter as tk
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 from typing import Callable, List, Optional
 
 import customtkinter as ctk
@@ -215,8 +215,9 @@ class FileListPanel(ctk.CTkFrame):
         if not paths:
             return
 
-        for path in paths:
-            self.add_file(path)
+        # Через общий обработчик: валидные добавятся, про файлы
+        # неподдерживаемого формата покажется одно суммарное сообщение.
+        self._add_paths(list(paths))
 
     def _on_remove_clicked(self) -> None:
         """Удалить выделенный файл из списка."""
@@ -262,7 +263,7 @@ class FileListPanel(ctk.CTkFrame):
             # Если splitlist не справился — пробуем одним путём
             raw_paths = [event.data]
 
-        added_count = 0
+        cleaned_paths: List[str] = []
         for raw_path in raw_paths:
             # На macOS пути могут приходить с префиксом file://
             cleaned_path = raw_path
@@ -270,12 +271,72 @@ class FileListPanel(ctk.CTkFrame):
                 cleaned_path = cleaned_path[len("file://"):]
             # Нормализуем разделители для текущей ОС
             cleaned_path = os.path.normpath(cleaned_path)
+            cleaned_paths.append(cleaned_path)
 
-            if self.add_file(cleaned_path):
-                added_count += 1
+        # Через общий обработчик: валидные добавятся, про отклонённые
+        # по формату покажется одно суммарное сообщение.
+        added_count = self._add_paths(cleaned_paths)
 
         # Возвращаем строку статуса для tkdnd (стандартный протокол)
         return "copy" if added_count > 0 else "none"
+
+    # --- Добавление набора файлов с проверкой формата ---
+
+    def _add_paths(self, paths: List[str]) -> int:
+        """
+        Добавить набор файлов, отфильтровав неподдерживаемые форматы.
+
+        Валидные файлы добавляются в список. Файлы с расширением вне
+        .mp3/.ogg/.wav собираются отдельно, и про них показывается одно
+        суммарное сообщение — чтобы при перетаскивании нескольких файлов
+        не возникало по диалогу на каждый отклонённый.
+
+        :param paths: список путей к файлам (уже очищенных от префиксов)
+        :return: число фактически добавленных файлов
+        """
+        added_count = 0
+        unsupported: List[str] = []
+
+        for path in paths:
+            # Несуществующие пути молча пропускаем — это не вопрос «формата»
+            if not os.path.isfile(path):
+                continue
+            # Неподдерживаемое расширение — копим для суммарного сообщения
+            if not path.lower().endswith(SUPPORTED_EXTENSIONS):
+                unsupported.append(path)
+                continue
+            if self.add_file(path):
+                added_count += 1
+
+        if unsupported:
+            self._show_unsupported_message(unsupported)
+
+        return added_count
+
+    def _show_unsupported_message(self, paths: List[str]) -> None:
+        """
+        Показать сообщение о файлах неподдерживаемого формата.
+
+        Для одного файла указывается его расширение, для нескольких —
+        перечисляются имена. В обоих случаях напоминаем, какие форматы
+        поддерживаются.
+
+        :param paths: пути к отклонённым файлам (минимум один)
+        """
+        if len(paths) == 1:
+            ext = os.path.splitext(paths[0])[1].lower() or "(без расширения)"
+            text = (
+                f"Формат файла не поддерживается: {ext}.\n"
+                "Поддерживаются MP3, OGG и WAV."
+            )
+        else:
+            names = "\n".join(f"• {os.path.basename(p)}" for p in paths)
+            text = (
+                "Эти файлы имеют неподдерживаемый формат и не были "
+                f"добавлены:\n{names}\n\n"
+                "Поддерживаются MP3, OGG и WAV."
+            )
+        messagebox.showwarning("Неподдерживаемый формат", text)
 
     # --- Публичный API ---
 
@@ -314,6 +375,38 @@ class FileListPanel(ctk.CTkFrame):
     def get_all_paths(self) -> List[str]:
         """Получить список всех путей в порядке добавления."""
         return list(self._file_paths)
+
+    def remove_path(self, path: str) -> None:
+        """
+        Удалить файл из списка по его пути.
+
+        Используется главным окном, когда файл не удалось прочитать:
+        нечитаемый файл убирается из списка, чтобы не «висел» в нём.
+        Если такого пути в списке нет — метод ничего не делает.
+
+        В отличие от обработки кнопки «Удалить», коллбек
+        on_selection_changed здесь НЕ вызывается: метод дёргается из
+        самого обработчика выбора (главное окно уже сбрасывает своё
+        состояние само), и повторный вызов привёл бы к рекурсии.
+
+        :param path: полный путь к удаляемому файлу
+        """
+        try:
+            index = self._file_paths.index(path)
+        except ValueError:
+            return
+
+        self._file_paths.pop(index)
+        self._listbox.delete(index)
+
+        # Если удаляли текущий выбранный файл — сбрасываем выбор
+        if self._selected_path == path:
+            self._selected_path = None
+            self._remove_button.configure(state="disabled")
+
+        # Если список опустел — возвращаем пустое состояние
+        if not self._file_paths:
+            self._show_empty_state(True)
 
     def clear(self) -> None:
         """Очистить список файлов."""

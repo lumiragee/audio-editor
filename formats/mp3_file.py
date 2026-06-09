@@ -65,20 +65,28 @@ class Mp3File(AudioFile):
 
         Шаги:
         1. Сформировать pydub.AudioSegment из текущих сэмплов.
-        2. Экспортировать в MP3 через FFmpeg с битрейтом 192 kbps.
+        2. Экспортировать в MP3 через FFmpeg с заданным битрейтом
+           (по умолчанию 192 kbps).
         3. Записать метаданные через mutagen, наложив тег ID3v2.3
            поверх получившегося MP3.
 
         :param output_path: путь для сохранения
         """
-        # Шаг 1-2: собираем AudioSegment из PCM и сохраняем как MP3
+        # Шаг 1-2: собираем AudioSegment из PCM и сохраняем как MP3.
+        # Битрейт берётся из атрибута self.bitrate (его выставляет
+        # ConvertOperation в формате pydub, например "256k"); если атрибут
+        # не задан — используем 192k по умолчанию.
         audio = AudioSegment(
             data=self.samples,
             sample_width=self.bits_per_sample // 8,
             frame_rate=self.sample_rate,
             channels=self.channels,
         )
-        audio.export(output_path, format="mp3", bitrate="192k")
+        audio.export(
+            output_path,
+            format="mp3",
+            bitrate=getattr(self, "bitrate", "192k"),
+        )
 
         # Шаг 3: накладываем теги через mutagen
         # mutagen используется только на запись, так как корректный

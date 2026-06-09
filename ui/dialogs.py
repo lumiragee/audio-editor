@@ -889,8 +889,18 @@ def show_crossfade_dialog(
 # Диалог выбора формата для конвертации
 # =========================================================================
 class _ConvertDialog(_OperationDialog):
+    # Доступные значения битрейта для сжатых форматов, кбит/с
+    _BITRATE_VALUES = ["128", "192", "256", "320"]
+    # Форматы, для которых битрейт имеет смысл (сжатые)
+    _COMPRESSED = ("mp3", "ogg")
+
     def __init__(self, parent):
         self._format_var: Optional[ctk.StringVar] = None
+        self._bitrate_var: Optional[ctk.StringVar] = None
+        self._bitrate_menu: Optional[ctk.CTkOptionMenu] = None
+        self._bitrate_label: Optional[ctk.CTkLabel] = None
+        # Исходный цвет подписи битрейта — чтобы вернуть его при включении
+        self._bitrate_label_color = None
         super().__init__(parent, title="Конвертация формата")
 
     def _build_form(self, parent) -> None:
@@ -906,22 +916,64 @@ class _ConvertDialog(_OperationDialog):
         )
         description.pack(anchor="w", pady=(0, PADDING_MEDIUM))
 
+        # --- Формат ---
         row = ctk.CTkFrame(parent, fg_color="transparent")
         row.pack(fill="x", pady=PADDING_SMALL)
-        ctk.CTkLabel(row, text="Формат:", width=120, anchor="w").pack(side="left")
+        ctk.CTkLabel(row, text="Формат:", width=140, anchor="w").pack(side="left")
         self._format_var = ctk.StringVar(value="mp3")
         format_menu = ctk.CTkOptionMenu(
             row,
             values=["wav", "mp3", "ogg"],
             variable=self._format_var,
+            command=self._on_format_changed,
         )
         format_menu.pack(side="left", fill="x", expand=True)
+
+        # --- Битрейт (только для сжатых форматов) ---
+        bitrate_row = ctk.CTkFrame(parent, fg_color="transparent")
+        bitrate_row.pack(fill="x", pady=PADDING_SMALL)
+        self._bitrate_label = ctk.CTkLabel(
+            bitrate_row, text="Битрейт (кбит/с):", width=140, anchor="w",
+        )
+        self._bitrate_label.pack(side="left")
+        # Запоминаем штатный цвет подписи, чтобы корректно гасить/возвращать
+        self._bitrate_label_color = self._bitrate_label.cget("text_color")
+        self._bitrate_var = ctk.StringVar(value="192")
+        self._bitrate_menu = ctk.CTkOptionMenu(
+            bitrate_row,
+            values=self._BITRATE_VALUES,
+            variable=self._bitrate_var,
+        )
+        self._bitrate_menu.pack(side="left", fill="x", expand=True)
+
+        # Привести доступность поля битрейта к стартовому формату
+        self._update_bitrate_state(self._format_var.get())
+
+    def _on_format_changed(self, value: str) -> None:
+        """Обновить доступность поля битрейта при смене формата."""
+        self._update_bitrate_state(value)
+
+    def _update_bitrate_state(self, fmt: str) -> None:
+        """
+        Включить поле битрейта для сжатых форматов (mp3, ogg) и
+        деактивировать для wav, где битрейт неприменим.
+        """
+        is_compressed = fmt in self._COMPRESSED
+        self._bitrate_menu.configure(
+            state="normal" if is_compressed else "disabled",
+        )
+        # Подпись гасим серым, когда поле неактивно
+        self._bitrate_label.configure(
+            text_color=self._bitrate_label_color if is_compressed else "gray",
+        )
 
     def _build_operation(self) -> dict:
         """Главное окно знает целевой путь и создаст операцию."""
         return {
             "kind": "convert",
             "target_format": self._format_var.get(),
+            # Битрейт в кбит/с (int). Для wav будет проигнорирован операцией.
+            "bitrate": int(self._bitrate_var.get()),
         }
 
 
